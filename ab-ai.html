@@ -1,0 +1,301 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Achraf-Bakhiri.GPT</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+        }
+        .chat-bubble-ai {
+            background-color: #2d3748; /* gray-800 */
+            color: white;
+            border-radius: 1.5rem;
+            padding: 0.75rem 1.25rem;
+            max-width: 80%;
+            align-self: flex-start;
+            word-wrap: break-word;
+        }
+        .chat-bubble-user {
+            background-color: #4a5568; /* gray-600 */
+            color: white;
+            border-radius: 1.5rem;
+            padding: 0.75rem 1.25rem;
+            max-width: 80%;
+            align-self: flex-end;
+            word-wrap: break-word;
+        }
+        .source-link {
+            display: inline-block;
+            background-color: #4a5568; /* gray-600 */
+            color: #a0aec0; /* gray-400 */
+            padding: 0.25rem 0.75rem;
+            border-radius: 9999px;
+            font-size: 0.75rem;
+            text-decoration: none;
+            margin-top: 0.5rem;
+            margin-right: 0.5rem;
+            transition: background-color 0.2s;
+        }
+        .source-link:hover {
+            background-color: #718096; /* gray-500 */
+        }
+        .smooth-scroll {
+            scroll-behavior: smooth;
+        }
+    </style>
+</head>
+<body class="bg-gray-900 text-white flex flex-col h-screen">
+
+    <header class="bg-gray-800 shadow-md p-4 border-b border-gray-700">
+        <h1 class="text-2xl font-bold text-center text-white">Achraf-Bakhiri.GPT</h1>
+    </header>
+
+    <main id="chat-view" class="flex-1 p-4 overflow-y-auto smooth-scroll flex flex-col space-y-4">
+        <!-- Chat messages will be appended here -->
+    </main>
+    
+    <div id="game-controls" class="p-4 text-center hidden">
+        <button id="guess-player-btn" class="bg-blue-600 hover:bg-blue-700 text-white font-bold py-2 px-4 rounded-full transition duration-300">
+            Let's Play "Guess the Player"
+        </button>
+    </div>
+
+    <footer class="bg-gray-800 p-4 border-t border-gray-700">
+        <div class="max-w-3xl mx-auto flex items-center space-x-3">
+            <input type="text" id="user-input" class="flex-1 bg-gray-700 text-white placeholder-gray-400 border border-gray-600 rounded-full py-3 px-5 focus:outline-none focus:ring-2 focus:ring-blue-500" placeholder="Type your message or guess...">
+            <button id="send-btn" class="bg-blue-600 hover:bg-blue-700 text-white rounded-full p-3 focus:outline-none focus:ring-2 focus:ring-blue-500 transition duration-300">
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7" />
+                </svg>
+            </button>
+        </div>
+        <p class="text-xs text-gray-500 text-center mt-2">Created by Ilyass Maftah (NefNaf)</p>
+    </footer>
+
+<script>
+    const chatView = document.getElementById('chat-view');
+    const userInput = document.getElementById('user-input');
+    const sendBtn = document.getElementById('send-btn');
+    const guessPlayerBtn = document.getElementById('guess-player-btn');
+    const gameControls = document.getElementById('game-controls');
+
+    // --- State Management ---
+    let appState = 'qa'; // 'qa' or 'game'
+    let secretPlayer = '';
+    let isAwaitingApiResponse = false;
+
+    // --- Gemini API Configuration ---
+    const API_KEY = ""; // Leave empty, will be handled by the environment
+    const API_URL = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-05-20:generateContent?key=${API_KEY}`;
+
+    /**
+     * Calls the Gemini API with a given prompt and configuration.
+     * @param {string} prompt - The user's prompt.
+     * @param {boolean} isGrounded - Whether to use Google Search grounding.
+     * @param {string|null} systemPrompt - Optional system instructions.
+     * @returns {Promise<{text: string, sources: Array<{uri: string, title: string}>}>}
+     */
+    async function callGemini(prompt, isGrounded = false, systemPrompt = null) {
+        isAwaitingApiResponse = true;
+        addMessage('ai', 'Thinking...', [], true); // Show loading indicator
+
+        const payload = {
+            contents: [{ parts: [{ text: prompt }] }],
+            ...(isGrounded && { tools: [{ "google_search": {} }] }),
+            ...(systemPrompt && { systemInstruction: { parts: [{ text: systemPrompt }] } }),
+        };
+
+        try {
+            let response = await fetch(API_URL, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload)
+            });
+
+            if (!response.ok) {
+                 const errorBody = await response.text();
+                 throw new Error(`API Error: ${response.status} ${response.statusText}. Details: ${errorBody}`);
+            }
+
+            const result = await response.json();
+            const candidate = result.candidates?.[0];
+
+            if (!candidate || !candidate.content?.parts?.[0]?.text) {
+                throw new Error("Invalid response structure from API.");
+            }
+
+            const text = candidate.content.parts[0].text;
+            let sources = [];
+            const groundingMetadata = candidate.groundingMetadata;
+
+            if (groundingMetadata && groundingMetadata.groundingAttributions) {
+                sources = groundingMetadata.groundingAttributions
+                    .map(attr => ({ uri: attr.web?.uri, title: attr.web?.title }))
+                    .filter(source => source.uri && source.title);
+            }
+            
+            return { text, sources };
+
+        } catch (error) {
+            console.error("Gemini API call failed:", error);
+            return { text: `Sorry, I encountered an error. Please try again. \n\n<span class="text-red-400 text-xs">${error.message}</span>`, sources: [] };
+        } finally {
+            removeLoadingIndicator();
+            isAwaitingApiResponse = false;
+        }
+    }
+    
+    /**
+     * Adds a message to the chat view.
+     * @param {string} sender - 'user' or 'ai'.
+     * @param {string} text - The message content.
+     * @param {Array<{uri: string, title: string}>} sources - Array of citation sources.
+     * @param {boolean} isLoading - If true, this is a loading message.
+     */
+    function addMessage(sender, text, sources = [], isLoading = false) {
+        const messageWrapper = document.createElement('div');
+        messageWrapper.classList.add('flex', 'flex-col', sender === 'user' ? 'items-end' : 'items-start');
+        
+        if (isLoading) {
+             messageWrapper.id = 'loading-indicator';
+        }
+
+        const bubble = document.createElement('div');
+        bubble.className = sender === 'user' ? 'chat-bubble-user' : 'chat-bubble-ai';
+        bubble.innerHTML = text.replace(/\n/g, '<br>'); // Sanitize and format
+        messageWrapper.appendChild(bubble);
+
+        if (sources.length > 0) {
+            const sourcesContainer = document.createElement('div');
+            sourcesContainer.classList.add('mt-2');
+            sources.forEach((source, index) => {
+                const link = document.createElement('a');
+                link.href = source.uri;
+                link.textContent = `${index + 1}. ${source.title}`;
+                link.target = '_blank';
+                link.rel = 'noopener noreferrer';
+                link.className = 'source-link';
+                sourcesContainer.appendChild(link);
+            });
+            messageWrapper.appendChild(sourcesContainer);
+        }
+
+        chatView.appendChild(messageWrapper);
+        chatView.scrollTop = chatView.scrollHeight;
+    }
+    
+    function removeLoadingIndicator() {
+        const loadingIndicator = document.getElementById('loading-indicator');
+        if (loadingIndicator) {
+            loadingIndicator.remove();
+        }
+    }
+
+
+    /**
+     * Handles the user sending a message.
+     */
+    async function handleSendMessage() {
+        const messageText = userInput.value.trim();
+        if (!messageText || isAwaitingApiResponse) return;
+
+        addMessage('user', messageText);
+        userInput.value = '';
+
+        if (appState === 'qa') {
+             if (messageText.toLowerCase().includes('play guess the player')) {
+                await startGame();
+            } else {
+                const response = await callGemini(messageText, true);
+                addMessage('ai', response.text, response.sources);
+            }
+        } else if (appState === 'game') {
+            await handleGameLogic(messageText);
+        }
+    }
+
+    /**
+     * Manages the logic for the "Guess the Player" game.
+     * @param {string} userMessage - The user's input.
+     */
+    async function handleGameLogic(userMessage) {
+        const lowerCaseMessage = userMessage.toLowerCase();
+        
+        if (lowerCaseMessage === 'quit' || lowerCaseMessage === 'exit game') {
+            endGame();
+            return;
+        }
+
+        if (lowerCaseMessage.startsWith('guess:')) {
+            const guess = lowerCaseMessage.replace('guess:', '').trim();
+            if (guess.toLowerCase() === secretPlayer.toLowerCase()) {
+                addMessage('ai', `You got it! My player was indeed **${secretPlayer}**. Well played!`);
+                endGame();
+            } else {
+                addMessage('ai', "That's not my player. Keep trying or ask another question!");
+            }
+            return;
+        }
+
+        // 1. Answer user's question
+        const answerPrompt = `The secret player is ${secretPlayer}. The user is asking a yes/no question to guess who it is. Answer their question with only "Yes.", "No.", or "I can't answer that fairly." based on the secret player.\n\nUser's question: "${userMessage}"`;
+        const answerResponse = await callGemini(answerPrompt, false);
+        addMessage('ai', answerResponse.text);
+        
+        // 2. Ask a question back
+        const questionPrompt = `You are playing a 'Guess the Player' game. You've just answered the user's question about your secret player. Now, it's your turn. Ask a strategic, concise 'yes' or 'no' question to try and guess the user's secret player.`;
+        const questionResponse = await callGemini(questionPrompt, false);
+        addMessage('ai', questionResponse.text);
+    }
+    
+    /**
+     * Starts the "Guess the Player" game.
+     */
+    async function startGame() {
+        appState = 'game';
+        gameControls.classList.add('hidden');
+        userInput.placeholder = 'Ask a yes/no question, or type "Guess: [name]"';
+        
+        addMessage('ai', "Great! I've secretly chosen a well-known, currently active football player. Now, think of your own famous footballer, and let's begin! You ask the first question.");
+
+        // Get the secret player in the background
+        const playerResponse = await callGemini("Choose a single, very famous, currently active football player. Respond with ONLY their full name and nothing else.", false);
+        secretPlayer = playerResponse.text.trim();
+        console.log(`Secret player chosen: ${secretPlayer}`); // For debugging
+    }
+
+    /**
+     * Ends the game and returns to Q&A mode.
+     */
+    function endGame() {
+        appState = 'qa';
+        secretPlayer = '';
+        addMessage('ai', "Game over! You can now ask me any other football question.");
+        userInput.placeholder = 'Type your message or guess...';
+        gameControls.classList.remove('hidden');
+    }
+
+    // --- Event Listeners ---
+    sendBtn.addEventListener('click', handleSendMessage);
+    userInput.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter') {
+            handleSendMessage();
+        }
+    });
+    guessPlayerBtn.addEventListener('click', startGame);
+
+    // --- Initial Welcome Message ---
+    window.onload = () => {
+        addMessage('ai', "Hi, I'm Achraf-Bakhiri.AI, an expert football assistant created by Ilyass Maftah (also known as NefNaf). Ask me any football question or let's play a game!");
+        gameControls.classList.remove('hidden');
+    };
+</script>
+
+</body>
+</html>
